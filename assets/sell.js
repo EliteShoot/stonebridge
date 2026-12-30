@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const steps = [...document.querySelectorAll('.step')];
   const state = {step:1,timing:'',condition:'',busy:false,complete:false,estimate:null,lookupAddress:''};
-  const titles = ['YOUR PROPERTY','SAVE YOUR ESTIMATE','YOUR TIMELINE','PROPERTY CONDITION'];
+  const titles = ['YOUR PROPERTY','YOUR CONTACT DETAILS','YOUR TIMELINE','PROPERTY CONDITION'];
   const track = (event, extra={}) => { if(typeof window.gtag==='function') window.gtag('event',event,{page_path:location.pathname,form_id:'sell_landing',...extra}); };
   const error = message => { $('error').textContent=message; $('error').hidden=!message; };
   function show(n, focus=true) {
@@ -12,8 +12,14 @@
     $('stepLabel').textContent=`STEP ${n} OF 4`; $('progressLabel').textContent=titles[n-1];
     $('fill').style.width=`${n===4?90:n*25}%`; $('progress').setAttribute('aria-valuenow',n===4?'90':String(n*25));
     $('next').hidden=n===4&&!state.condition;
-    $('next').textContent=n===4?'Save my request →':n===1?'Get my instant estimate →':n===2?'Save my estimate →':'Continue →';
-    error(''); if(focus) steps[n-1].querySelector('h2').focus();
+    $('next').textContent=n===4?'Save my request →':n===1?'Check my address →':n===2?(state.available?'Reveal my estimate →':'Continue →'):'Continue →';
+    if(n===2) $('gateAction').append($('error'),$('next'));
+    else {
+      $('controls').before($('error'));
+      $('controls').append($('next'));
+    }
+    error('');
+    if(focus) (n===2?$('offerGate'):n===3&&state.available?$('estimateResult'):steps[n-1].querySelector('h2')).focus();
     track('seller_form_step',{step:n});
   }
   const contactMethod = () => 'phone';
@@ -24,7 +30,7 @@
   function validateContact() {
     for(const id of ['name','phone','email'])$(id).value=$(id).value.trim();
     const phone=$('phone').value.replace(/\D/g,'');
-    $('phone').setCustomValidity(!/^(?:1)?[2-9]\d{2}[2-9]\d{6}$/.test(phone)?'Please enter a valid 10-digit US mobile number.':'');
+    $('phone').setCustomValidity(!(/^\+?[\d().\s-]+$/.test($('phone').value) && /^1?[2-9](?!11)\d{2}[2-9](?!11)\d{6}$/.test(phone) && !/^1?(\d)\1{9}$/.test(phone))?'Please enter a valid 10-digit US phone number.':'');
     for(const id of ['name','phone','email','consent']){if(!$(id).checkValidity()){$(id).reportValidity();return false;}}
     return true;
   }
@@ -37,6 +43,8 @@
     $('stepLabel').textContent='CHECKING YOUR PROPERTY';$('progressLabel').textContent='ESTIMATE LOOKUP';
     $('valuationLoading').querySelector('h2').setAttribute('tabindex','-1');$('valuationLoading').querySelector('h2').focus();
     state.estimate=null;
+    $('message').value='';
+    $('offerValue').textContent='';
     try {
       const response=await fetch('https://stonebridge.psznbzhnps.workers.dev/valuation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({address}),signal:AbortSignal.timeout(12000)});
       const result=await response.json();
@@ -45,10 +53,16 @@
     finally {
       state.busy=false;state.lookupAddress=state.estimate?.available||['no_estimate','not_found','provider_http_404'].includes(state.estimate?.reason)?address:'';$('valuationLoading').hidden=true;
       const e=state.estimate,available=e?.available===true&&Number.isFinite(e.value)&&e.value>0&&Number.isFinite(e.preliminary_offer);
-      $('estimateResult').hidden=false;$('estimateAddress').textContent=address;
-      $('estimateFigures').hidden=!available;$('estimateFallback').hidden=available;
-      if(available){const money=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0});$('offerValue').textContent=money.format(e.preliminary_offer);}
-      syncMessage();$('message').dispatchEvent(new Event('change',{bubbles:true}));track('seller_valuation_result',{available});show(2,false);$('estimateResult').setAttribute('tabindex','-1');$('estimateResult').focus();
+      state.available=available;
+      $('estimateAddress').textContent=address;
+      $('mask').hidden=!available;
+      $('estimateFallback').hidden=available;
+      $('gateTitle').textContent=available?'Reveal your estimate':'Request a property review';
+      $('offerGate').querySelector('.eyebrow').textContent=available?'YOUR PRELIMINARY CASH OFFER':'PERSONALIZED REVIEW';
+      $('estimateResult').hidden=!available;
+      $('estimateFigures').hidden=!available;
+      track('seller_valuation_result',{available});
+      show(2);
     }
   }
   document.querySelectorAll('.choice').forEach(button=>{
@@ -73,7 +87,26 @@
     }
     if(state.step===2){
       if(!validateContact())return;
-      syncMessage(); $('consent').dispatchEvent(new Event('change',{bubbles:true}));
+      state.busy=true;
+      const fields=['phone','email','name','consent','next','back'].map($);
+      fields.forEach(el=>el.disabled=true);
+      const label=$('next').textContent;
+      $('next').textContent='Saving…';
+      try {
+        if(!await window.StoneBridgeDrafts?.confirm($('sellForm'))) throw new Error('save');
+      } catch {
+        error('We couldn’t save your details. Check your connection and try again.');
+        return;
+      } finally {
+        state.busy=false;
+        fields.forEach(el=>el.disabled=false);
+        $('next').textContent=label;
+      }
+      if(state.available) {
+        $('offerValue').textContent=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:0}).format(state.estimate.preliminary_offer);
+      }
+      syncMessage();
+      $('message').dispatchEvent(new Event('change',{bubbles:true}));
       track('seller_contact_captured');show(3);return;
     }
     if(state.step===3){if(!state.timing){error('Choose your selling timeline.');return;}show(4);return;}

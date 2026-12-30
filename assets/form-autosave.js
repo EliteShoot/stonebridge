@@ -37,7 +37,9 @@
     if (!r || r.done) return;
     clearTimeout(r.timer);
     const data = snapshot(root), signature = JSON.stringify(data);
-    if (!eligible(data) || r.last === signature) return;
+    if (!eligible(data)) return false;
+    if (r.last === signature) return true;
+    r.last = null;
     const revision = ++r.revision;
     try { sessionStorage.setItem(r.key, JSON.stringify({id:r.id,revision})); } catch (_) {}
     const body = JSON.stringify({...data,draft_id:r.id,revision});
@@ -49,6 +51,7 @@
       const response = await fetch(endpoint, {method:'POST',headers:{'Content-Type':'application/json'},body,keepalive:true,signal:AbortSignal.timeout(15000)});
       if (!response.ok) throw new Error('save');
       if (r.revision === revision) r.last = signature;
+      return true;
     } catch (_) {
       if (!r.done && !leaving) {
         clearTimeout(r.retry);
@@ -83,6 +86,7 @@
     });
   }
   window.StoneBridgeDrafts = {
+    confirm(root) { return save(root); },
     id(root) { return record(root)?.id; },
     complete(root) {
       const r=record(root);if(!r)return;
